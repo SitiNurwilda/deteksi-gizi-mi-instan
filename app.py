@@ -1,5 +1,6 @@
 import re
 import hashlib
+from time import perf_counter
 import math
 from pathlib import Path
 from io import BytesIO
@@ -16,7 +17,7 @@ from ultralytics import YOLO
 CONF = 0.25
 L640, T640 = 640, 640   # samakan dengan "Ukuran gambar latih" di notebook
 
-st.set_page_config(page_title="Cek klaim gizi mi instan", page_icon="🍜", layout="wide")
+st.set_page_config(page_title="Cek klaim gizi mi instan", page_icon="🍜", layout="wide", initial_sidebar_state="collapsed")
 
 
 @st.cache_resource
@@ -76,7 +77,7 @@ ATURAN = {
 def klaim(nutrien, gram_per_saji, takaran):
     if gram_per_saji is None or not takaran:
         return None, "Tidak terbaca"
-    per100 = round(gram_per_saji / takaran * 100, 6)
+    per100 = gram_per_saji / takaran * 100
     for batas, nama in ATURAN[nutrien]:
         if per100 <= batas:
             return per100, f"{nama} {nutrien}"
@@ -149,140 +150,175 @@ def baca(pot, reader):
     return [suara(kolom) for kolom in zip(*semua)]
 
 
-# ---------- tampilan ----------
-st.markdown("""
-<style>
-.stApp {background: #eff6ff; color: #142c4d;}
-[data-testid="stSidebar"] {background: #dbeafe;}
-[data-testid="stSidebar"] * {color: #163e70;}
-h1,h2,h3 {color: #164e91 !important;}
-[data-testid="stHeader"] {background: #eff6ff;}
-[data-testid="stFileUploaderDropzone"] {background: #e0edff; border: 2px dashed #6095d5; border-radius: 14px;}
-[data-testid="stNumberInput"] input {color: #153d6b; background: #ffffff;}
-[data-testid="stExpander"] {background: #ffffff; border-radius: 12px;}
-.stButton button {background: #175bb5; color: white; border-radius: 10px;}
-.hero {background: linear-gradient(115deg,#123c85,#2389db); color: white; padding: 25px; border-radius: 18px; margin-bottom: 20px;}
-.hero h1 {color: white !important; margin: 0; padding: 0;}
-.hero p {color: #e5f2ff; margin-bottom: 0;}
-</style>
-<div class="hero"><h1>🍜 Cek Klaim Gizi Mi Instan</h1>
-<p>Deteksi informasi nilai gizi dengan YOLOv8n dan EasyOCR</p></div>
-""", unsafe_allow_html=True)
+# ---------- antarmuka tiga tahap ----------
+st.markdown('''<style>
+.stApp, [data-testid="stHeader"] {background:#eff6ff;color:#142c4d;}
+[data-testid="stSidebar"] {background:#dbeafe;}
+[data-testid="stSidebar"] * {color:#163e70;}
+.block-container {padding-top:3.2rem;padding-bottom:1.5rem;max-width:1250px;}
+h1,h2,h3 {color:#164e91 !important;}
+.hero {background:linear-gradient(115deg,#123c85,#2389db);color:white;padding:16px 24px;border-radius:16px;margin-bottom:12px;}
+.hero h1 {color:white!important;font-size:1.8rem;margin:0;padding:0;}
+.hero p {color:#e5f2ff;margin:5px 0 0;}
+[data-testid="stFileUploaderDropzone"] {background:#e0edff;border:2px dashed #6095d5;border-radius:12px;}
+[data-testid="stExpander"] {background:white;border-radius:10px;}
+.stButton button {background:#175bb5;color:white;border-radius:10px;}
+[data-testid="stMetric"] {background:white;border:1px solid #c7ddf8;border-radius:12px;padding:10px;}
+</style><div class="hero"><h1>🍜 Cek Klaim Gizi Mi Instan</h1><p>Deteksi informasi nilai gizi • Ekstraksi numerik • Klasifikasi klaim</p></div>''', unsafe_allow_html=True)
 
-st.sidebar.header("Pengaturan")
-lokasi_input = st.sidebar.text_input("Lokasi file model (.pt)", "best.pt")
-conf = st.sidebar.slider("Confidence YOLO", 0.05, 0.95, float(CONF), 0.05)
-st.sidebar.divider()
-st.sidebar.subheader("Aturan status")
-st.sidebar.markdown("""
-- **Memenuhi klaim:** kedua komponen memenuhi salah satu kategori klaim yang diuji.
-- **Tidak memenuhi klaim:** minimal satu komponen tidak memenuhi klaim.
-- **Tidak terbaca:** data belum lengkap atau satuan takaran belum sesuai.
-""")
-with st.sidebar.expander("Batas kandungan per 100 g"):
-    for nutrien, aturan in ATURAN.items():
-        st.write(f"**{nutrien}**")
-        for batas, nama in aturan:
-            st.write(f"{nama}: ≤ {batas:g} g")
-    st.caption("Batas numerik mengikuti kode penelitian asli.")
+if 'halaman' not in st.session_state:
+    st.session_state.halaman = 1
+if 'nomor_input' not in st.session_state:
+    st.session_state.nomor_input = 0
 
-st.write("Unggah foto atau ambil gambar tabel informasi nilai gizi pada kemasan mi instan.")
-mode = st.radio("Sumber foto", ["📁 Unggah foto", "📷 Kamera"], horizontal=True)
-if mode == "📁 Unggah foto":
-    berkas = st.file_uploader("Pilih foto kemasan", type=["jpg", "jpeg", "png", "webp"])
-else:
-    berkas = st.camera_input("Ambil foto label informasi nilai gizi")
-if berkas is None:
-    st.info("Pastikan tulisan pada label terlihat jelas, tidak terpotong, dan minim pantulan cahaya.")
-    st.stop()
+def pindah(n):
+    st.session_state.halaman = n
 
-lokasi = Path(lokasi_input).expanduser()
-if not lokasi.is_absolute():
-    lokasi = Path(__file__).resolve().parent / lokasi
-if not lokasi.is_file():
-    st.error(f"File model tidak ditemukan: {lokasi}. Masukkan best.pt hasil pelatihan ke folder app.py.")
-    st.stop()
-raw = berkas.getvalue()
-kunci = (hashlib.sha256(raw).hexdigest(), str(lokasi.resolve()), lokasi.stat().st_mtime_ns, conf)
-if st.session_state.get("kunci_analisis") != kunci:
-    try:
-        foto = ImageOps.exif_transpose(Image.open(BytesIO(raw))).convert("RGB")
-        img = cv2.cvtColor(np.array(foto), cv2.COLOR_RGB2BGR)
-        with st.spinner("Mendeteksi dan membaca informasi nilai gizi..."):
-            yolo, reader = muat_model(str(lokasi.resolve()))
-            pot, detail = potong(img, yolo, conf)
-            takaran, lemak, natrium, satuan = baca(pot, reader) if pot else (None, None, None, None)
-        st.session_state["hasil_analisis"] = (img, pot, detail, takaran, lemak, natrium, satuan)
-        for key, val in [("edit_takaran", takaran), ("edit_lemak", lemak), ("edit_natrium", natrium)]:
-            st.session_state[key] = float(val) if val is not None and math.isfinite(float(val)) and val >= 0 else None
-        st.session_state["edit_satuan"] = satuan if satuan in ("g", "ml") else "Belum diketahui"
-        st.session_state["kunci_analisis"] = kunci
-    except Exception as e:
-        st.error(f"Analisis gagal: {e}")
-        st.stop()
+def ulang():
+    st.session_state.halaman = 1
+    st.session_state.nomor_input += 1
+    for k in ('hasil_deteksi','hasil_ocr','edit_takaran','edit_lemak','edit_natrium','edit_satuan','konfirmasi'):
+        st.session_state.pop(k, None)
 
-img, pot, detail, takaran, lemak, natrium, satuan = st.session_state["hasil_analisis"]
-kiri, kanan = st.columns(2, gap="large")
-with kiri:
-    st.subheader("1. Hasil deteksi YOLO")
-    gambar = img.copy()
-    skala = max(0.5, gambar.shape[1] / 1100)
-    tebal = max(2, round(skala * 2))
-    warna = {"Takaran Saji": (170, 90, 20), "Lemak Jenuh": (225, 65, 35), "Natrium": (190, 160, 0)}
-    for nama, (c, x1, y1, x2, y2) in detail.items():
-        w = warna.get(nama, (200, 80, 30))
-        cv2.rectangle(gambar, (x1, y1), (x2, y2), w, tebal)
-        teks = f"{nama} {c:.2f}"
-        (tw, th), bl = cv2.getTextSize(teks, cv2.FONT_HERSHEY_SIMPLEX, skala, tebal)
-        yy = max(th + bl + 4, y1)
-        cv2.rectangle(gambar, (x1, yy-th-bl-4), (min(gambar.shape[1]-1,x1+tw+8), yy), w, -1)
-        cv2.putText(gambar, teks, (x1+4, yy-bl-2), cv2.FONT_HERSHEY_SIMPLEX, skala, (255,255,255), tebal, cv2.LINE_AA)
-    st.image(cv2.cvtColor(gambar, cv2.COLOR_BGR2RGB), use_container_width=True)
-    if not pot:
-        st.warning("Objek belum terdeteksi. Coba foto lebih jelas atau isi angka secara manual.")
-    for nama in ("Takaran Saji", "Lemak Jenuh", "Natrium"):
-        if nama in pot:
-            with st.expander(f"{nama} — confidence {detail[nama][0]:.2f}"):
-                st.image(cv2.cvtColor(pot[nama], cv2.COLOR_BGR2RGB), use_container_width=True)
+hal = st.session_state.halaman
+st.progress(hal / 3, text=f"Tahap {hal} dari 3 — " + {1:'Masukan citra',2:'Hasil deteksi',3:'Ekstraksi dan klasifikasi'}[hal])
+st.sidebar.header('Pengaturan')
+lokasi_input = st.sidebar.text_input('Lokasi file model (.pt)', 'best.pt')
+conf = st.sidebar.slider('Confidence YOLO', 0.05, 0.95, float(CONF), 0.05)
+st.sidebar.caption('Pengaturan digunakan saat memulai deteksi baru.')
+st.sidebar.subheader('Ambang klaim per 100 g')
+for nutrien, aturan in ATURAN.items():
+    st.sidebar.markdown('**'+nutrien+'**')
+    for batas, nama in aturan:
+        st.sidebar.write(f'{nama}: ≤ {batas:g} g')
+st.sidebar.caption('Di atas batas tertinggi: Tidak memenuhi klaim. Angka yang belum lengkap: Tidak terbaca.')
+
+if hal == 1:
+    st.subheader('1. Masukan citra label gizi')
+    a,b = st.columns([3,2],gap='large')
+    with a:
+        mode = st.radio('Sumber foto',['Unggah foto','Kamera'],horizontal=True,key=f'mode_{st.session_state.nomor_input}')
+        if mode == 'Unggah foto':
+            berkas = st.file_uploader('Pilih foto kemasan',type=['jpg','jpeg','png','webp'],key=f'file_{st.session_state.nomor_input}')
         else:
-            st.caption(f"{nama}: belum terdeteksi.")
+            st.caption('Izinkan akses kamera. Arahkan kamera ke label dan pastikan fokus tajam. Fokus otomatis bergantung pada perangkat dan browser.')
+            berkas = st.camera_input('Ambil foto label',key=f'cam_{st.session_state.nomor_input}')
+    with b:
+        st.markdown('**Petunjuk pengambilan foto**')
+        st.info('Ambil dari jarak dekat dengan kamera menghadap lurus ke label. Pastikan tulisan tajam, tidak terpotong dan minim pantulan cahaya.')
+        st.markdown('**Alur sistem**  \n1. Masukkan foto  \n2. Deteksi tiga objek  \n3. Koreksi angka dan lihat klaim')
+        if berkas is not None:
+            try:
+                preview = ImageOps.exif_transpose(Image.open(BytesIO(berkas.getvalue()))).convert('RGB')
+                thumb = preview.copy(); thumb.thumbnail((420,250))
+                st.image(thumb,caption='Pratinjau foto')
+            except Exception:
+                st.error('Foto tidak dapat dibuka. Pilih foto lain.')
+                st.stop()
+    if st.button('Mulai deteksi →',disabled=berkas is None,type='primary'):
+        lokasi = Path(lokasi_input).expanduser()
+        if not lokasi.is_absolute(): lokasi = Path(__file__).resolve().parent / lokasi
+        if not lokasi.is_file():
+            st.error('File bobot model tidak ditemukan. Pastikan best.pt berada di folder app.py.')
+            st.stop()
+        try:
+            img = cv2.cvtColor(np.array(preview),cv2.COLOR_RGB2BGR)
+            with st.spinner('Memuat model dan mendeteksi objek...'):
+                awal = perf_counter()
+                yolo, reader = muat_model(str(lokasi.resolve()))
+                muat = perf_counter()-awal
+                awal = perf_counter()
+                pot, detail = potong(img,yolo,conf)
+                durasi = perf_counter()-awal
+            st.session_state.hasil_deteksi = dict(img=img,pot=pot,detail=detail,durasi=durasi,muat=muat,lokasi=str(lokasi.resolve()),conf=conf)
+            st.session_state.pop('hasil_ocr',None)
+            pindah(2); st.rerun()
+        except Exception as e:
+            st.error(f'Deteksi gagal: {e}')
 
-with kanan:
-    st.subheader("2. Angka hasil OCR (dapat dikoreksi)")
-    st.caption("Cocokkan angka dan satuan dengan label asli sebelum menggunakan hasil klasifikasi. Kolom kosong berarti angka belum terbaca.")
-    t = st.number_input("Takaran saji", min_value=0.0, value=None, step=1.0, key="edit_takaran")
-    u = st.selectbox("Satuan takaran saji", ["Belum diketahui", "g", "ml"], key="edit_satuan")
-    l = st.number_input("Lemak jenuh per saji (g)", min_value=0.0, value=None, step=0.1, key="edit_lemak")
-    n = st.number_input("Natrium per saji (mg)", min_value=0.0, value=None, step=1.0, key="edit_natrium")
-    st.subheader("3. Hasil klasifikasi")
-    valid = all(v is not None and math.isfinite(v) and v >= 0 for v in (t,l,n)) and t > 0 and u == "g"
-    if not valid:
-        st.warning("⚠️ TIDAK TERBACA / DATA BELUM LENGKAP")
-        st.write("Lengkapi angka dan pastikan takaran saji dalam gram. Takaran dalam ml tidak langsung dikonversi ke gram.")
-    elif l > t or n/1000 > t:
-        st.warning("⚠️ DATA PERLU DIPERIKSA")
-        st.write("Kandungan per saji melebihi berat takaran saji. Periksa kembali angka hasil OCR.")
-    else:
-        pl, kl = klaim("Lemak Jenuh", l, t)
-        pn, kn = klaim("Natrium", n/1000, t)
-        gagal = [nama for nama,k in [("Lemak Jenuh",kl),("Natrium",kn)] if k == "Tidak memenuhi klaim"]
-        if gagal:
-            st.error("⚠️ TIDAK MEMENUHI KLAIM")
+elif hal == 2:
+    d = st.session_state.hasil_deteksi
+    st.subheader('2. Hasil deteksi objek')
+    a,b,c = st.columns(3)
+    a.metric('Waktu deteksi',f"{d['durasi']:.3f} detik")
+    b.metric('Objek terdeteksi',f"{sum(k in d['detail'] for k in ATURAN.keys() | {'Takaran Saji'})}/3")
+    c.metric('Ambang confidence',f"{d['conf']:.2f}")
+    st.caption('Waktu deteksi mencakup praproses, inferensi dan pemotongan citra; tidak mencakup pemuatan model atau OCR.')
+    gambar=d['img'].copy(); pot=d['pot']; detail=d['detail']
+    skala=max(0.5,gambar.shape[1]/1100); tebal=max(2,round(skala*2))
+    warna={'Takaran Saji':(170,90,20),'Lemak Jenuh':(225,65,35),'Natrium':(190,160,0)}
+    for nama,(c,x1,y1,x2,y2) in detail.items():
+        w=warna.get(nama,(200,80,30)); cv2.rectangle(gambar,(x1,y1),(x2,y2),w,tebal)
+        teks=f'{nama} {c:.2f}'
+        (tw,th),bl=cv2.getTextSize(teks,cv2.FONT_HERSHEY_SIMPLEX,skala,tebal)
+        yy=max(th+bl+4,y1)
+        cv2.rectangle(gambar,(x1,yy-th-bl-4),(min(gambar.shape[1]-1,x1+tw+8),yy),w,-1)
+        cv2.putText(gambar,teks,(x1+4,yy-bl-2),cv2.FONT_HERSHEY_SIMPLEX,skala,(255,255,255),tebal,cv2.LINE_AA)
+    a,b=st.columns([3,2],gap='large')
+    with a:
+        vis=Image.fromarray(cv2.cvtColor(gambar,cv2.COLOR_BGR2RGB)); vis.thumbnail((760,430))
+        st.image(vis,caption='Hasil bounding box YOLOv8n')
+    with b:
+        st.markdown('**Potongan hasil deteksi**')
+        for nama in ('Takaran Saji','Lemak Jenuh','Natrium'):
+            if nama in pot:
+                with st.expander(f'{nama} — confidence {detail[nama][0]:.2f}',expanded=True):
+                    crop=Image.fromarray(cv2.cvtColor(pot[nama],cv2.COLOR_BGR2RGB)); crop.thumbnail((400,75)); st.image(crop)
+            else: st.warning(f'{nama}: belum terdeteksi.')
+    a,b=st.columns(2)
+    a.button('← Foto baru',on_click=ulang)
+    if b.button('Lanjut ke klasifikasi →',type='primary'):
+        try:
+            if 'hasil_ocr' not in st.session_state:
+                with st.spinner('Membaca angka pada potongan label...'):
+                    _,reader=muat_model(d['lokasi']); awal=perf_counter()
+                    t,l,n,u=baca(pot,reader) if pot else (None,None,None,None)
+                    waktu=perf_counter()-awal
+                st.session_state.hasil_ocr=(t,l,n,u,waktu)
+                for k,v in [('edit_takaran',t),('edit_lemak',l),('edit_natrium',n)]:
+                    st.session_state[k]=float(v) if v is not None and math.isfinite(float(v)) and v>=0 else None
+                st.session_state.edit_satuan=u if u in ('g','ml') else 'Belum diketahui'
+                st.session_state.konfirmasi=False
+            pindah(3); st.rerun()
+        except Exception as e: st.error(f'OCR gagal: {e}')
+
+elif hal == 3:
+    st.subheader('3. Ekstraksi numerik dan klasifikasi klaim')
+    st.caption(f"Waktu ekstraksi OCR: {st.session_state.hasil_ocr[4]:.3f} detik. Cocokkan hasil pembacaan dengan label asli.")
+    a,b=st.columns([1,1.5],gap='large')
+    def batalkan_konfirmasi(): st.session_state.konfirmasi=False
+    with a:
+        st.markdown('**Koreksi hasil OCR**')
+        t=st.number_input('Takaran saji',min_value=0.0,value=None,step=1.0,key='edit_takaran',on_change=batalkan_konfirmasi)
+        u=st.selectbox('Satuan takaran saji',['Belum diketahui','g','ml'],key='edit_satuan',on_change=batalkan_konfirmasi)
+        l=st.number_input('Lemak jenuh per saji (g)',min_value=0.0,value=None,step=0.1,key='edit_lemak',on_change=batalkan_konfirmasi)
+        n=st.number_input('Natrium per saji (mg)',min_value=0.0,value=None,step=1.0,key='edit_natrium',on_change=batalkan_konfirmasi)
+        ok=st.checkbox('Angka dan satuan sudah sesuai label asli',key='konfirmasi')
+        with st.expander('Lihat ambang batas klaim per 100 g'):
+            st.table(pd.DataFrame([{'Komponen':k,'Klaim':nama,'Batas (g)':f'≤ {v:g}'} for k,arr in ATURAN.items() for v,nama in arr]))
+    with b:
+        st.markdown('**Hasil klasifikasi**')
+        valid=all(v is not None and math.isfinite(v) and v>=0 for v in (t,l,n)) and t>0 and u=='g'
+        if not valid:
+            st.warning('TIDAK TERBACA / DATA BELUM LENGKAP')
+            st.write('Lengkapi angka dan pastikan takaran saji dalam gram. Satuan ml tidak langsung dikonversi ke gram.')
+        elif l+n/1000>t:
+            st.warning('DATA PERLU DIPERIKSA: jumlah kandungan melebihi berat takaran saji.')
         else:
-            st.success("✅ MEMENUHI KLAIM")
-        st.table(pd.DataFrame([
-            {"Komponen":"Lemak Jenuh", "Per saji":f"{l:g} g", "Per 100 g":f"{pl:.3f} g", "Kategori":kl},
-            {"Komponen":"Natrium", "Per saji":f"{n:g} mg", "Per 100 g":f"{pn*1000:.3f} mg", "Kategori":kn},
-        ]).set_index("Komponen"))
-        for nama, kat in [("Lemak Jenuh",kl),("Natrium",kn)]:
-            st.markdown(f"**{nama}:** {kat} berdasarkan batas kandungan yang diuji.")
-        if gagal:
-            st.warning("Peringatan: " + " dan ".join(gagal) + " tidak memenuhi batas klaim yang diuji. Perhatikan jumlah dan frekuensi konsumsi serta asupan gizi dari makanan lainnya.")
-        else:
-            st.info("Kedua komponen memenuhi kategori klaim yang diuji. Tetap perhatikan jumlah konsumsi dan kebutuhan gizi harian.")
-        with st.expander("Lihat perhitungan per 100 g"):
-            st.write(f"Lemak jenuh: {l:g} / {t:g} × 100 = {pl:.6g} g")
-            st.write(f"Natrium: {n:g} / {t:g} × 100 = {pn*1000:.6g} mg")
-        st.caption("Klasifikasi ini berdasarkan batas numerik penelitian, bukan penilaian keamanan pangan atau verifikasi seluruh persyaratan hukum klaim produk.")
-st.divider()
-st.caption("YOLOv8n • EasyOCR • Sistem klasifikasi informasi nilai gizi mi instan")
+            pl,kl=klaim('Lemak Jenuh',l,t); pn,kn=klaim('Natrium',n/1000,t)
+            if not ok: st.info('Hasil sementara — konfirmasi angka OCR sebelum menggunakan kesimpulan.')
+            st.table(pd.DataFrame([{'Komponen':'Lemak Jenuh','Per saji':f'{l:g} g','Per 100 g':f'{pl:.6g} g','Kategori':kl},{'Komponen':'Natrium','Per saji':f'{n:g} mg','Per 100 g':f'{pn:.6g} g','Kategori':kn}]))
+            gagal_l=kl=='Tidak memenuhi klaim'; gagal_n=kn=='Tidak memenuhi klaim'
+            if ok:
+                if gagal_l or gagal_n: st.error('⚠️ TIDAK MEMENUHI KLAIM')
+                else: st.success('✅ MEMENUHI KLAIM')
+                if gagal_n: st.warning('Natrium: tidak memenuhi klaim. Pertimbangkan porsi lebih kecil, kurangi penggunaan bumbu asin bila memungkinkan, dan perhatikan asupan natrium dari makanan lain.')
+                if gagal_l: st.warning('Lemak jenuh: tidak memenuhi klaim. Batasi porsi dan frekuensi konsumsi, serta pertimbangkan pilihan makanan dengan kandungan lemak jenuh lebih rendah.')
+                if not (gagal_l or gagal_n): st.info('Kedua komponen memenuhi salah satu kategori klaim yang diuji. Tetap perhatikan porsi dan pola makan keseluruhan.')
+            with st.expander('Lihat perhitungan'):
+                st.write(f'Lemak jenuh: {l:g} / {t:g} × 100 = {pl:.6g} g per 100 g')
+                st.write(f'Natrium: ({n:g} / 1000) / {t:g} × 100 = {pn:.6g} g per 100 g')
+        st.caption('Hasil berdasarkan ambang numerik penelitian, bukan penilaian keamanan pangan atau seluruh persyaratan hukum klaim.')
+    a,b=st.columns(2)
+    a.button('← Kembali ke deteksi',on_click=pindah,args=(2,))
+    b.button('Analisis foto baru',on_click=ulang)
