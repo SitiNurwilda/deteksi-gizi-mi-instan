@@ -151,19 +151,33 @@ def baca(pot, reader):
 
 # ---------- antarmuka tiga tahap ----------
 st.markdown('''<style>
-.stApp, [data-testid="stHeader"] {background:#eff6ff;color:#142c4d;}
+.stApp, [data-testid="stHeader"] {background:#edf5ff;color:#123052;}
 [data-testid="stSidebar"] {background:#dbeafe;}
 [data-testid="stSidebar"] * {color:#163e70;}
-.block-container {padding-top:4.8rem;padding-bottom:1.5rem;max-width:1250px;}
-h1,h2,h3 {color:#164e91 !important;}
-.hero {background:linear-gradient(115deg,#123c85,#2389db);color:white;padding:18px 24px;border-radius:16px;margin:0.6rem 0 12px 0;}
-.hero h1 {color:white!important;font-size:1.8rem;margin:0;padding:0;}
-.hero p {color:#e5f2ff;margin:5px 0 0;}
-[data-testid="stFileUploaderDropzone"] {background:#e0edff;border:2px dashed #6095d5;border-radius:12px;}
-[data-testid="stExpander"] {background:white;border-radius:10px;}
-.stButton button {background:#175bb5;color:white;border-radius:10px;}
-[data-testid="stMetric"] {background:white;border:1px solid #c7ddf8;border-radius:12px;padding:10px;}
-</style><div class="hero"><h1>🍜 Cek Klaim Gizi Mi Instan Berdasarkan FAO/WHO</h1><p>🥢 Deteksi informasi nilai gizi • Ekstraksi numerik • Klasifikasi klaim</p></div>''', unsafe_allow_html=True)
+[data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding-top:1rem;}
+.block-container {padding:4rem 2rem 0.7rem;max-width:none;width:100%;}
+[data-testid="stVerticalBlock"] {gap:0.55rem;}
+[data-testid="stHorizontalBlock"] {gap:1rem;}
+h1,h2,h3 {color:#164e91!important;padding:0.15rem 0!important;}
+h2 {font-size:1.35rem!important;}
+.hero {background:linear-gradient(110deg,#103a82,#176ac0,#2389db);color:white;padding:12px 20px;border-radius:12px;}
+.hero h1 {color:white!important;font-size:clamp(1.1rem,2vw,1.7rem);margin:0;padding:0!important;line-height:1.25;}
+.hero p {color:#e5f2ff;margin:3px 0 0;font-size:0.86rem;}
+[data-testid="stFileUploaderDropzone"] {background:#dcecff;border:2px dashed #6095d5;border-radius:12px;}
+[data-testid="stExpander"] {background:#f7fbff;border:1px solid #bdd7f6;border-radius:8px;}
+.stButton button {background:#175bb5;color:white;border-radius:8px;min-height:2rem;padding:0.25rem 0.8rem;}
+[data-testid="stMetric"] {background:#dcecff;border:1px solid #bdd7f6;border-radius:10px;padding:8px 12px;}
+[data-testid="stMetricValue"] {font-size:1.35rem;}
+[data-testid="stCaptionContainer"] p {font-size:0.78rem;margin:0;}
+[data-testid="stTable"] table {margin:0;font-size:0.85rem;}
+[data-testid="stTable"] th,[data-testid="stTable"] td {padding:0.32rem 0.45rem!important;}
+[data-testid="stTable"] th {background:#d5e8ff;color:#163e70;}
+[data-testid="stNumberInput"] input,[data-testid="stSelectbox"] input {font-size:0.92rem;}
+[data-testid="stAlert"] {padding:0.5rem 0.75rem;border-radius:8px;}
+.risk {background:#e0edff;border-left:4px solid #2571c7;border-radius:7px;padding:8px 11px;margin:4px 0;font-size:0.86rem;line-height:1.35;color:#16395f;}
+.risk strong {color:#124a88;}
+@media(max-width:800px){.block-container{padding:4rem 1rem 1rem;}.hero h1{font-size:1.25rem;}}
+</style><div class="hero"><h1>🍜 Cek Klaim Gizi Mi Instan Berdasarkan FAO</h1><p>🥢 Deteksi informasi nilai gizi • Ekstraksi numerik • Klasifikasi klaim</p></div>''', unsafe_allow_html=True)
 
 if 'halaman' not in st.session_state:
     st.session_state.halaman = 1
@@ -181,7 +195,7 @@ def ulang():
 
 hal = st.session_state.halaman
 st.progress(hal / 3, text=f"Tahap {hal} dari 3 — " + {1:'Masukan citra',2:'Hasil deteksi',3:'Ekstraksi dan klasifikasi'}[hal])
-st.sidebar.header('🍜 Ambang batas klaim')
+st.sidebar.header('🍜 Ambang batas klaim FAO')
 st.sidebar.caption('Acuan FAO/WHO Codex CXG 23-1997 — ambang numerik penelitian per 100 g.')
 st.sidebar.markdown("""| Komponen / klaim | Batas (g) |
 |---|---:|
@@ -262,14 +276,14 @@ elif hal == 2:
         cv2.putText(gambar,teks,(x1+4,yy-bl-2),cv2.FONT_HERSHEY_SIMPLEX,skala,(255,255,255),tebal,cv2.LINE_AA)
     a,b=st.columns([3,2],gap='large')
     with a:
-        vis=Image.fromarray(cv2.cvtColor(gambar,cv2.COLOR_BGR2RGB)); vis.thumbnail((760,430))
+        vis=Image.fromarray(cv2.cvtColor(gambar,cv2.COLOR_BGR2RGB)); vis.thumbnail((760,310))
         st.image(vis,caption='Hasil bounding box YOLOv8n')
     with b:
         st.markdown('**Potongan hasil deteksi**')
         for nama in ('Takaran Saji','Lemak Jenuh','Natrium'):
             if nama in pot:
                 with st.expander(f'{nama} — confidence {detail[nama][0]:.2f}',expanded=True):
-                    crop=Image.fromarray(cv2.cvtColor(pot[nama],cv2.COLOR_BGR2RGB)); crop.thumbnail((400,75)); st.image(crop)
+                    crop=Image.fromarray(cv2.cvtColor(pot[nama],cv2.COLOR_BGR2RGB)); crop.thumbnail((440,52)); st.image(crop)
             else: st.warning(f'{nama}: belum terdeteksi.')
     a,b=st.columns(2)
     a.button('← Foto baru',on_click=ulang)
@@ -291,19 +305,23 @@ elif hal == 2:
 elif hal == 3:
     st.subheader('🥢 3. Ekstraksi numerik dan klasifikasi klaim')
     st.caption(f"Waktu ekstraksi OCR: {st.session_state.hasil_ocr[4]:.3f} detik. Cocokkan hasil pembacaan dengan label asli.")
-    a,b=st.columns([1,1.4],gap='large')
+    a,b=st.columns([0.85,1.65],gap='medium')
     def batalkan_konfirmasi(): st.session_state.konfirmasi=False
     with a:
-        st.markdown('**🍜 Foto label yang dianalisis**')
-        vis=Image.fromarray(cv2.cvtColor(st.session_state.hasil_deteksi['img'],cv2.COLOR_BGR2RGB)); vis.thumbnail((650,330))
-        st.image(vis,caption='Foto asli — cocokkan dengan angka OCR')
-        st.markdown('**✏️ Koreksi hasil OCR**')
-        t=st.number_input('Takaran saji',min_value=0.0,value=None,step=1.0,key='edit_takaran',on_change=batalkan_konfirmasi)
-        u=st.selectbox('Satuan takaran saji',['Belum diketahui','g','ml'],key='edit_satuan',on_change=batalkan_konfirmasi)
-        l=st.number_input('Lemak jenuh per saji (g)',min_value=0.0,value=None,step=0.1,key='edit_lemak',on_change=batalkan_konfirmasi)
-        n=st.number_input('Natrium per saji (mg)',min_value=0.0,value=None,step=1.0,key='edit_natrium',on_change=batalkan_konfirmasi)
-        ok=st.checkbox('Angka dan satuan sudah sesuai label asli',key='konfirmasi')
+        st.markdown('**📸 Foto label gizi**')
+        vis=Image.fromarray(cv2.cvtColor(st.session_state.hasil_deteksi['img'],cv2.COLOR_BGR2RGB)); vis.thumbnail((650,300))
+        st.image(vis)
+        with st.expander('Potongan hasil deteksi'):
+            for nama,p in st.session_state.hasil_deteksi['pot'].items():
+                crop=Image.fromarray(cv2.cvtColor(p,cv2.COLOR_BGR2RGB)); crop.thumbnail((450,65)); st.image(crop,caption=nama)
     with b:
+        st.markdown('**✏️ Koreksi angka OCR**')
+        c1,c2=st.columns(2)
+        t=c1.number_input('Takaran saji',min_value=0.0,value=None,step=1.0,key='edit_takaran',on_change=batalkan_konfirmasi)
+        u=c2.selectbox('Satuan',['Belum diketahui','g','ml'],key='edit_satuan',on_change=batalkan_konfirmasi)
+        l=c1.number_input('Lemak jenuh (g/saji)',min_value=0.0,value=None,step=0.1,key='edit_lemak',on_change=batalkan_konfirmasi)
+        n=c2.number_input('Natrium (mg/saji)',min_value=0.0,value=None,step=1.0,key='edit_natrium',on_change=batalkan_konfirmasi)
+        ok=st.checkbox('Angka dan satuan sesuai label asli',key='konfirmasi')
         st.markdown('**Hasil klasifikasi**')
         valid=all(v is not None and math.isfinite(v) and v>=0 for v in (t,l,n)) and t>0 and u=='g'
         if not valid:
@@ -328,26 +346,13 @@ elif hal == 3:
 
                 st.markdown('**🚦 Analisis risiko dan peringatan dini**')
 
-                if gagal_n:
-                    st.markdown('**Natrium**')
-                    st.warning('Tidak memenuhi klaim rendah natrium. Konsumsi natrium berlebihan dapat meningkatkan tekanan darah (hipertensi), sehingga menaikkan risiko penyakit jantung, stroke, dan gangguan ginjal. Batasi konsumsi, total natrium dari semua makanan sebaiknya kurang dari 2.000 mg per hari (setara ±5 g atau 1 sendok teh garam).')
-                else:
-                    st.markdown('**Natrium**')
-                    st.success('Memenuhi ambang numerik klaim natrium yang diuji.')
-
-                if gagal_l:
-                    st.markdown('**Lemak jenuh**')
-                    st.warning('Tidak memenuhi klaim rendah lemak jenuh. Konsumsi lemak jenuh berlebihan dapat meningkatkan kolesterol LDL ("kolesterol jahat"), sehingga menaikkan risiko penyakit jantung dan stroke. Batasi konsumsi, lemak jenuh sebaiknya kurang dari 10% total energi harian (sekitar 22 g untuk kebutuhan 2.000 kkal).')
-                else:
-                    st.markdown('**Lemak jenuh**')
-                    st.success('Memenuhi ambang numerik klaim lemak jenuh yang diuji.')
-
-                if not (gagal_l or gagal_n):
-                    st.info('Kedua komponen memenuhi salah satu kategori klaim yang diuji. Tetap perhatikan porsi dan pola makan keseluruhan.')
+                pesan_n = ('Tidak memenuhi klaim rendah natrium. Konsumsi berlebihan dapat meningkatkan tekanan darah serta risiko penyakit jantung, stroke, dan gangguan ginjal. Batasi total natrium dari semua makanan hingga kurang dari 2.000 mg/hari untuk orang dewasa (setara sekitar 5 g garam).' if gagal_n else 'Memenuhi ambang numerik klaim natrium yang diuji.')
+                pesan_l = ('Tidak memenuhi klaim rendah lemak jenuh. Konsumsi berlebihan dapat meningkatkan kolesterol LDL dan risiko penyakit jantung serta stroke. Batasi lemak jenuh hingga maksimal 10% energi harian (sekitar 22 g pada 2.000 kkal).' if gagal_l else 'Memenuhi ambang numerik klaim lemak jenuh yang diuji.')
+                st.markdown(f'<div class="risk"><strong>{"⚠️" if gagal_n else "✓"} Natrium:</strong> {pesan_n}<br><strong>{"⚠️" if gagal_l else "✓"} Lemak jenuh:</strong> {pesan_l}</div>',unsafe_allow_html=True)
             with st.expander('Lihat perhitungan'):
                 st.write(f'Lemak jenuh: {l:g} / {t:g} × 100 = {pl:.6g} g per 100 g')
                 st.write(f'Natrium: ({n:g} / 1000) / {t:g} × 100 = {pn:.6g} g per 100 g')
-        st.caption('Peringatan dini bersifat edukatif berdasarkan ambang numerik penelitian, bukan diagnosis, prediksi risiko individu, penilaian keamanan pangan, atau verifikasi seluruh persyaratan klaim Codex.')
+        st.caption('Penilaian ambang numerik penelitian; peringatan edukatif, bukan diagnosis atau penilaian keamanan pangan.')
     a,b=st.columns(2)
     a.button('← Kembali ke deteksi',on_click=pindah,args=(2,))
     b.button('Analisis foto baru',on_click=ulang)
