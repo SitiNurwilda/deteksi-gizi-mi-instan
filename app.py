@@ -1,5 +1,4 @@
 import re
-import hashlib
 from time import perf_counter
 import math
 from pathlib import Path
@@ -17,7 +16,7 @@ from ultralytics import YOLO
 CONF = 0.25
 L640, T640 = 640, 640   # samakan dengan "Ukuran gambar latih" di notebook
 
-st.set_page_config(page_title="Cek klaim gizi mi instan", page_icon="🍜", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Cek klaim gizi mi instan", page_icon="🍜", layout="wide", initial_sidebar_state="expanded")
 
 
 @st.cache_resource
@@ -164,7 +163,7 @@ h1,h2,h3 {color:#164e91 !important;}
 [data-testid="stExpander"] {background:white;border-radius:10px;}
 .stButton button {background:#175bb5;color:white;border-radius:10px;}
 [data-testid="stMetric"] {background:white;border:1px solid #c7ddf8;border-radius:12px;padding:10px;}
-</style><div class="hero"><h1>🍜 Cek Klaim Gizi Mi Instan</h1><p>Deteksi informasi nilai gizi • Ekstraksi numerik • Klasifikasi klaim</p></div>''', unsafe_allow_html=True)
+</style><div class="hero"><h1>🍜 Cek Klaim Gizi Mi Instan Berdasarkan FAO/WHO</h1><p>🥢 Deteksi informasi nilai gizi • Ekstraksi numerik • Klasifikasi klaim</p></div>''', unsafe_allow_html=True)
 
 if 'halaman' not in st.session_state:
     st.session_state.halaman = 1
@@ -182,19 +181,26 @@ def ulang():
 
 hal = st.session_state.halaman
 st.progress(hal / 3, text=f"Tahap {hal} dari 3 — " + {1:'Masukan citra',2:'Hasil deteksi',3:'Ekstraksi dan klasifikasi'}[hal])
-st.sidebar.header('Pengaturan')
-lokasi_input = st.sidebar.text_input('Lokasi file model (.pt)', 'best.pt')
-conf = st.sidebar.slider('Confidence YOLO', 0.05, 0.95, float(CONF), 0.05)
-st.sidebar.caption('Pengaturan digunakan saat memulai deteksi baru.')
-st.sidebar.subheader('Ambang klaim per 100 g')
-for nutrien, aturan in ATURAN.items():
-    st.sidebar.markdown('**'+nutrien+'**')
-    for batas, nama in aturan:
-        st.sidebar.write(f'{nama}: ≤ {batas:g} g')
-st.sidebar.caption('Di atas batas tertinggi: Tidak memenuhi klaim. Angka yang belum lengkap: Tidak terbaca.')
+st.sidebar.header('🍜 Ambang batas klaim')
+st.sidebar.caption('Acuan FAO/WHO Codex CXG 23-1997 — ambang numerik penelitian per 100 g.')
+st.sidebar.markdown("""| Komponen / klaim | Batas (g) |
+|---|---:|
+| Lemak jenuh: Bebas | ≤ 0,1 |
+| Lemak jenuh: Rendah | ≤ 1,5 |
+| Natrium: Bebas | ≤ 0,005 |
+| Natrium: Sangat rendah | ≤ 0,04 |
+| Natrium: Rendah | ≤ 0,12 |""")
+st.sidebar.caption('Di atas batas tertinggi: tidak memenuhi klaim. Syarat tambahan Codex untuk lemak jenuh (energi dan lemak trans bila relevan) tidak dievaluasi.')
+st.sidebar.markdown('[Sumber FAO/WHO Codex](https://www.fao.org/input/download/standards/351/CXG_023e.pdf)')
+with st.sidebar.expander('⚙️ Pengaturan model'):
+    lokasi_input = st.text_input('Lokasi file model (.pt)', 'best.pt')
+    conf = st.slider('Confidence YOLO', 0.05, 0.95, float(CONF), 0.05)
+    st.caption('Berlaku saat memulai deteksi baru.')
+with st.sidebar.expander('📋 Aturan status'):
+    st.write('Memenuhi klaim: kedua komponen memenuhi ambang numerik. Tidak memenuhi klaim: minimal satu komponen melebihi ambang. Tidak terbaca: data belum lengkap atau satuan tidak sesuai.')
 
 if hal == 1:
-    st.subheader('1. Masukan citra label gizi')
+    st.subheader('📸 1. Masukan citra label gizi')
     a,b = st.columns([3,2],gap='large')
     with a:
         mode = st.radio('Sumber foto',['Unggah foto','Kamera'],horizontal=True,key=f'mode_{st.session_state.nomor_input}')
@@ -238,7 +244,7 @@ if hal == 1:
 
 elif hal == 2:
     d = st.session_state.hasil_deteksi
-    st.subheader('2. Hasil deteksi objek')
+    st.subheader('🔍 2. Hasil deteksi objek')
     a,b,c = st.columns(3)
     a.metric('Waktu deteksi',f"{d['durasi']:.3f} detik")
     b.metric('Objek terdeteksi',f"{sum(k in d['detail'] for k in ATURAN.keys() | {'Takaran Saji'})}/3")
@@ -283,19 +289,20 @@ elif hal == 2:
         except Exception as e: st.error(f'OCR gagal: {e}')
 
 elif hal == 3:
-    st.subheader('3. Ekstraksi numerik dan klasifikasi klaim')
+    st.subheader('🥢 3. Ekstraksi numerik dan klasifikasi klaim')
     st.caption(f"Waktu ekstraksi OCR: {st.session_state.hasil_ocr[4]:.3f} detik. Cocokkan hasil pembacaan dengan label asli.")
-    a,b=st.columns([1,1.5],gap='large')
+    a,b=st.columns([1,1.4],gap='large')
     def batalkan_konfirmasi(): st.session_state.konfirmasi=False
     with a:
-        st.markdown('**Koreksi hasil OCR**')
+        st.markdown('**🍜 Foto label yang dianalisis**')
+        vis=Image.fromarray(cv2.cvtColor(st.session_state.hasil_deteksi['img'],cv2.COLOR_BGR2RGB)); vis.thumbnail((650,330))
+        st.image(vis,caption='Foto asli — cocokkan dengan angka OCR')
+        st.markdown('**✏️ Koreksi hasil OCR**')
         t=st.number_input('Takaran saji',min_value=0.0,value=None,step=1.0,key='edit_takaran',on_change=batalkan_konfirmasi)
         u=st.selectbox('Satuan takaran saji',['Belum diketahui','g','ml'],key='edit_satuan',on_change=batalkan_konfirmasi)
         l=st.number_input('Lemak jenuh per saji (g)',min_value=0.0,value=None,step=0.1,key='edit_lemak',on_change=batalkan_konfirmasi)
         n=st.number_input('Natrium per saji (mg)',min_value=0.0,value=None,step=1.0,key='edit_natrium',on_change=batalkan_konfirmasi)
         ok=st.checkbox('Angka dan satuan sudah sesuai label asli',key='konfirmasi')
-        with st.expander('Lihat ambang batas klaim per 100 g'):
-            st.table(pd.DataFrame([{'Komponen':k,'Klaim':nama,'Batas (g)':f'≤ {v:g}'} for k,arr in ATURAN.items() for v,nama in arr]))
     with b:
         st.markdown('**Hasil klasifikasi**')
         valid=all(v is not None and math.isfinite(v) and v>=0 for v in (t,l,n)) and t>0 and u=='g'
@@ -312,13 +319,16 @@ elif hal == 3:
             if ok:
                 if gagal_l or gagal_n: st.error('⚠️ TIDAK MEMENUHI KLAIM')
                 else: st.success('✅ MEMENUHI KLAIM')
-                if gagal_n: st.warning('Natrium: tidak memenuhi klaim. Pertimbangkan porsi lebih kecil, kurangi penggunaan bumbu asin bila memungkinkan, dan perhatikan asupan natrium dari makanan lain.')
-                if gagal_l: st.warning('Lemak jenuh: tidak memenuhi klaim. Batasi porsi dan frekuensi konsumsi, serta pertimbangkan pilihan makanan dengan kandungan lemak jenuh lebih rendah.')
+                st.markdown('**🚦 Analisis risiko dan peringatan dini**')
+                if gagal_n: st.warning(f'🧂 Natrium: {pn:.4g} g/100 g melebihi ambang rendah 0,12 g/100 g. Asupan natrium berlebihan secara berulang dapat meningkatkan tekanan darah. Pertimbangkan porsi lebih kecil, kurangi bumbu asin bila memungkinkan, dan perhatikan asupan natrium dari makanan lain.')
+                else: st.success('🧂 Natrium memenuhi ambang numerik klaim yang diuji. Tetap perhatikan jumlah konsumsi.')
+                if gagal_l: st.warning(f'🍜 Lemak jenuh: {pl:.4g} g/100 g melebihi ambang rendah 1,5 g/100 g. Asupan lemak jenuh berlebihan dapat meningkatkan kolesterol LDL dan risiko penyakit kardiovaskular. Batasi porsi dan frekuensi konsumsi, serta pilih makanan dengan lemak jenuh lebih rendah.')
+                else: st.success('🍜 Lemak jenuh memenuhi ambang numerik klaim yang diuji. Tetap perhatikan pola makan.')
                 if not (gagal_l or gagal_n): st.info('Kedua komponen memenuhi salah satu kategori klaim yang diuji. Tetap perhatikan porsi dan pola makan keseluruhan.')
             with st.expander('Lihat perhitungan'):
                 st.write(f'Lemak jenuh: {l:g} / {t:g} × 100 = {pl:.6g} g per 100 g')
                 st.write(f'Natrium: ({n:g} / 1000) / {t:g} × 100 = {pn:.6g} g per 100 g')
-        st.caption('Hasil berdasarkan ambang numerik penelitian, bukan penilaian keamanan pangan atau seluruh persyaratan hukum klaim.')
+        st.caption('Peringatan dini bersifat edukatif berdasarkan ambang numerik penelitian, bukan diagnosis, prediksi risiko individu, penilaian keamanan pangan, atau verifikasi seluruh persyaratan klaim Codex.')
     a,b=st.columns(2)
     a.button('← Kembali ke deteksi',on_click=pindah,args=(2,))
     b.button('Analisis foto baru',on_click=ulang)
